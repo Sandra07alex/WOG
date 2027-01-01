@@ -25,6 +25,18 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
       - run: npm test
+      - name: Check the Expo key
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::EXPO_TOKEN is missing. Add it under Settings > Secrets and variables > Actions > Repository secrets."
+            exit 1
+          fi
+          if ! npx --yes eas-cli@28.5.0 project:info; then
+            echo "::error::Expo did not accept EXPO_TOKEN for this project. Create a new token on expo.dev and replace the secret."
+            exit 1
+          fi
       - name: Send the update to phones
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
