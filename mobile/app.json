@@ -3,12 +3,16 @@
     "name": "വചനം",
     "slug": "vachanam",
     "version": "1.0.0",
-    "platforms": ["android"],
+    "platforms": [
+      "android"
+    ],
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#eef3f2",
-    "runtimeVersion": { "policy": "appVersion" },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "android": {
       "package": "com.vachanam.versebook",
       "adaptiveIcon": {
@@ -19,7 +23,26 @@
     },
     "plugins": [
       "expo-sqlite",
-      ["expo-sharing", { "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] } }]
-    ]
+      [
+        "expo-sharing",
+        {
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": [
+              "text/plain"
+            ]
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "f28b0df1-8d13-48b0-a607-64bb735ae0e5"
+      }
+    },
+    "owner": "sandraalex",
+    "updates": {
+      "url": "https://u.expo.dev/f28b0df1-8d13-48b0-a607-64bb735ae0e5"
+    }
   }
 }

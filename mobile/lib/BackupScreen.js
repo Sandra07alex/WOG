@@ -7,6 +7,8 @@ import * as Updates from 'expo-updates';
 import { backupName, makeBackup, planRestore, readBackup } from './backupFile';
 import { Button, useColors } from './ui';
 
+// Android refuses the top folder and Download, so open the picker in Documents.
+const DOCUMENTS = 'content://com.android.externalstorage.documents/document/primary%3ADocuments';
 const cancelled = e => /cancel/i.test(`${e?.code} ${e?.message}`);
 
 export default function Backup({ verses, lastBackup, onBackedUp, onRestore, onClose }) {
@@ -27,14 +29,14 @@ export default function Backup({ verses, lastBackup, onBackedUp, onRestore, onCl
   };
 
   const save = run(async () => {
-    const folder = await Directory.pickDirectoryAsync();
+    const folder = await Directory.pickDirectoryAsync(DOCUMENTS);
     const file = folder.createFile(backupName(), 'text/plain');
     const content = makeBackup(verses);
     await file.write(content);
     // Read it back, so we never claim a backup that was not really written.
     if (await file.text() !== content) throw new Error('Backup file is incomplete');
     await onBackedUp();
-    Alert.alert('Backup saved', `${verses.length} verses saved in ${file.name}`);
+    Alert.alert('Backup saved', `${verses.length} ${verses.length === 1 ? 'verse' : 'verses'} saved in ${file.name}`);
   }, 'Could not save the backup there. Try another folder.');
 
   const send = run(async () => {

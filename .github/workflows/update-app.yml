@@ -1,0 +1,32 @@
+# Every push to main that changes the Android app sends the new version to phones.
+# Needs one repository secret: EXPO_TOKEN (from expo.dev > Account settings > Access tokens).
+name: Update app
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/update-app.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: update-app
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Send the update to phones
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          MESSAGE: ${{ github.event.head_commit.message || 'Manual update' }}
+        run: npx --yes eas-cli@28.5.0 update --channel production --environment production --platform android --message "$(printf '%s' "$MESSAGE" | head -n 1)" --non-interactive
