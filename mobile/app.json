@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "വചനം",
+    "slug": "vachanam",
+    "version": "1.0.0",
+    "platforms": ["android"],
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#eef3f2",
+    "runtimeVersion": { "policy": "appVersion" },
+    "android": {
+      "package": "com.vachanam.versebook",
+      "adaptiveIcon": {
+        "backgroundColor": "#0f4c4a",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "plugins": [
+      "expo-sqlite",
+      ["expo-sharing", { "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] } }]
+    ]
+  }
+}

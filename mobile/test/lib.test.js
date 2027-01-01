@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { findVerses, splitTags } from '../lib/search.js';
+import { makeBackup, planRestore, readBackup } from '../lib/backupFile.js';
+
+const v = (id, text, extra = {}) => ({ id, text, ref: '', tags: [], fav: false, created: 1, updated: 1, ...extra });
+const list = [v('a', 'യഹോവ എന്റെ ഇടയനാകുന്നു', { ref: 'സങ്കീർത്തനങ്ങൾ 23:1', fav: true }), v('b', 'ദൈവം ലോകത്തെ സ്നേഹിച്ചു', { ref: 'യോഹന്നാൻ 3:16', tags: ['സ്നേഹം'] })];
+const ids = (...a) => findVerses(list, ...a).map(x => x.id).join();
+
+test('search finds words, references, and both letter forms', () => {
+  assert.equal(ids(''), 'a,b');
+  assert.equal(ids('ഇടയ'), 'a');
+  assert.equal(ids('3:16'), 'b');
+  assert.equal(ids('യോഹന്നാന്\u200D'), 'b');
+  assert.equal(ids('എൻറെ'), 'a');
+  assert.equal(ids('zzz'), '');
+  assert.equal(ids('', { type: 'fav' }), 'a');
+  assert.equal(ids('', { type: 'tag', tag: 'സ്നേഹം' }), 'b');
+});
+test('tags are trimmed and not repeated', () => assert.deepEqual(splitTags(' a, #b ,a,, '), ['a', 'b']));
+test('backup restores exactly', () => assert.deepEqual(readBackup(makeBackup(list)), list));
+test('wrong or damaged files are refused', () => {
+  for (const bad of ['hello', '{}', 'null', '{"app":"vachanam","verses":[{"id":"x"}]}']) assert.throws(() => readBackup(bad));
+});
+test('restore never duplicates, and the newest edit wins', () => {
+  assert.equal(planRestore(list, list).save.length, 0);
+  const p = planRestore(list, [v('a', 'newer', { updated: 5 }), v('b', 'older', { updated: 0 }), v('c', 'new')]);
+  assert.deepEqual([p.added, p.updated, p.save.map(x => x.id).join()], [1, 1, 'a,c']);
+});

@@ -1,0 +1,9 @@
+node_modules/
+.expo/
+.env*
+*.apk
+*.jks
+# local tool cache
+graft/
+# verse backups are personal
+vachanam-backup-*.txt
