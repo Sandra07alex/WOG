@@ -7,7 +7,8 @@ import { useIncomingShare } from 'expo-sharing';
 import * as Updates from 'expo-updates';
 import * as db from './lib/db';
 import { findVerses } from './lib/search';
-import { Button, useColors } from './lib/ui';
+import { tagColors } from './lib/tagColors';
+import { Button, Tag, useColors } from './lib/ui';
 import Editor from './lib/Editor';
 import Backup from './lib/BackupScreen';
 import SyncScreen from './lib/SyncScreen';
@@ -106,6 +107,8 @@ function Main() {
   }, [sharedPayloads, verses, screen]);
 
   const allTags = useMemo(() => [...new Set((verses || []).flatMap(v => v.tags))].sort((a, b) => a.localeCompare(b, 'ml')), [verses]);
+  const colors = useMemo(() => tagColors(verses || []), [verses]);
+  const list = useRef(null);
   const active = filter.type === 'tag' && !allTags.includes(filter.tag) ? { type: 'all' } : filter;
   const shown = useMemo(() => findVerses(verses || [], query, active), [verses, query, active.type, active.tag]);
 
@@ -113,7 +116,7 @@ function Main() {
   if (!verses) return <View style={{ flex: 1, backgroundColor: c.bg }} />;
 
   if (screen === 'new') {
-    return <Editor isNew fields={draft} original={BLANK} onChange={changeDraft} allTags={allTags} onClose={() => setScreen('list')}
+    return <Editor isNew fields={draft} original={BLANK} onChange={changeDraft} allTags={allTags} colors={colors} onClose={() => setScreen('list')}
       onSave={async v => {
         const now = Date.now();
         const ok = await commit(() => db.saveVerse({ id: newId(), fav: false, created: now, ...v }), 1, 'Verse saved');
@@ -122,7 +125,7 @@ function Main() {
       }} />;
   }
   if (screen === 'edit') {
-    return <Editor fields={editing.fields} original={editing.original} allTags={allTags} onClose={() => setScreen('list')}
+    return <Editor fields={editing.fields} original={editing.original} allTags={allTags} colors={colors} onClose={() => setScreen('list')}
       onChange={fields => setEditing({ ...editing, fields })}
       onSave={async v => {
         const ok = await commit(() => db.saveVerse({ ...editing.verse, ...v }), 1, 'Verse saved');
@@ -159,6 +162,13 @@ function Main() {
   const chip = (title, f) => <Button key={title + f.type} title={title} kind="chip" onPress={() => setFilter(f)}
     selected={active.type === f.type && active.tag === f.tag} />;
 
+  const isTag = t => active.type === 'tag' && active.tag === t;
+  // Choosing the same tag again shows everything.
+  const chooseTag = t => {
+    setFilter(isTag(t) ? { type: 'all' } : { type: 'tag', tag: t });
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={[s.header, { backgroundColor: c.brand, paddingTop: insets.top + 8 }]}>
@@ -182,28 +192,33 @@ function Main() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={s.chips}>
             {chip('All', { type: 'all' })}
             {chip('★ Favourites', { type: 'fav' })}
-            {allTags.map(t => chip(t, { type: 'tag', tag: t }))}
+            {allTags.map(t => <Tag key={`tag ${t}`} title={t} color={colors.get(t)} selected={isTag(t)}
+              count={verses.filter(v => v.tags.includes(t)).length} onPress={() => chooseTag(t)} />)}
           </ScrollView>
         </View>
       )}
 
-      <FlatList data={shown} keyExtractor={v => v.id} keyboardShouldPersistTaps="handled"
+      <FlatList ref={list} data={shown} keyExtractor={v => v.id} keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 100 }}
         ListHeaderComponent={verses.length ? <Text style={[s.count, { color: c.muted }]}>
           {shown.length === verses.length ? `${verses.length} ${verses.length === 1 ? 'verse' : 'verses'}` : `${shown.length} of ${verses.length} verses`}
         </Text> : null}
         ListEmptyComponent={<Text style={[s.empty, { color: c.ink }]}>
           {!verses.length ? 'No verses yet. Copy a verse, then tap “Add verse” and paste it. If you have a backup file, tap “Backup” to restore it.'
-            : active.type === 'fav' && !query ? 'No favourites yet. Tap “☆ Favourite” on a verse to keep it here.'
+            : active.type === 'fav' && !query ? 'No favourites yet. Tap ☆ on a verse to keep it here.'
             : 'No verses match. Try a shorter word, or choose “All”.'}
         </Text>}
         renderItem={({ item: v }) => (
           <View style={[s.card, { backgroundColor: c.card, borderColor: c.line }]}>
+            <View style={s.top}>
+              <Text selectable style={[s.ref, { color: c.action }]}>{v.ref}</Text>
+              <Button title={v.fav ? '★' : '☆'} label={v.fav ? 'Remove from favourites' : 'Add to favourites'} color={c.star} style={s.star} textStyle={s.starText} onPress={() => favourite(v)} />
+            </View>
             <Text selectable style={[s.verse, { color: c.ink }]}>{v.text}</Text>
-            {!!v.ref && <Text selectable style={[s.ref, { color: c.action }]}>{v.ref}</Text>}
-            {v.tags.length > 0 && <Text style={[s.tags, { color: c.muted }]}>{v.tags.join(', ')}</Text>}
-            <View style={s.actions}>
-              <Button title={v.fav ? '★' : '☆'} label={v.fav ? 'Remove from favourites' : 'Add to favourites'} color={c.star} style={s.action} onPress={() => favourite(v)} />
+            {v.tags.length > 0 && <View style={s.tags}>
+              {v.tags.map(t => <Tag key={t} small title={t} color={colors.get(t)} selected={isTag(t)} onPress={() => chooseTag(t)} />)}
+            </View>}
+            <View style={[s.actions, { borderColor: c.line }]}>
               <Button title="Copy" style={s.action} onPress={() => copy(v)} />
               <Button title="WhatsApp" style={s.action} onPress={() => whatsapp(v)} />
               <Button title="Edit" style={s.action} onPress={() => edit(v)} />
@@ -243,14 +258,17 @@ const s = StyleSheet.create({
   title: { color: '#fff', fontSize: 26, lineHeight: 42, fontWeight: '700' },
   headButtons: { flexDirection: 'row', gap: 8 },
   backup: { borderWidth: 1, borderColor: '#ffffff99' },
-  search: { minHeight: 48, borderRadius: 8, paddingHorizontal: 14, fontSize: 17 },
+  search: { minHeight: 48, borderRadius: 12, paddingHorizontal: 16, fontSize: 17 },
   chips: { gap: 8, paddingHorizontal: 16, paddingTop: 12 },
   count: { fontSize: 15, marginVertical: 10 },
-  card: { borderWidth: 1, borderRadius: 10, paddingTop: 14, paddingHorizontal: 16, paddingBottom: 4, marginBottom: 12 },
+  card: { borderWidth: 1, borderRadius: 16, paddingTop: 8, paddingHorizontal: 18, paddingBottom: 4, marginBottom: 14 },
+  top: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  star: { minWidth: 46, paddingHorizontal: 0, marginRight: -12 },
+  starText: { fontSize: 24, lineHeight: 30 },
   verse: { fontSize: 20, lineHeight: 36 },
-  ref: { fontSize: 17, lineHeight: 28, fontWeight: '700', marginTop: 6 },
-  tags: { fontSize: 15, lineHeight: 25, marginTop: 2 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, marginHorizontal: -10 },
+  ref: { flex: 1, fontSize: 17, lineHeight: 28, fontWeight: '700', marginTop: 9 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 14, marginHorizontal: -18, paddingHorizontal: 8, paddingTop: 2, borderTopWidth: 1 },
   action: { paddingHorizontal: 10 },
   add: { position: 'absolute', right: 16, minHeight: 56, paddingHorizontal: 22, elevation: 5 },
   empty: { fontSize: 17, lineHeight: 27, textAlign: 'center', padding: 24 },

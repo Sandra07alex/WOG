@@ -17,24 +17,34 @@ registerHooks({ resolve: (s, c, next) => s === 'expo-sqlite'
   ? { url: 'data:text/javascript,' + encodeURIComponent(fake), shortCircuit: true } : next(s, c) });
 const { createSync } = (await import('../lib/sync.js')).default;
 
+// Stands in for sheet formatting: any set...() can be called on it, one after another.
+const looks = extra => new Proxy(extra, { get: (o, k) => o[k] ?? (/^set/.test(k) ? () => looks(extra) : undefined) });
+const richText = () => { const made = { text: '', parts: [] }; const b = {
+  setText(t) { made.text = t; return b; },
+  setTextStyle(from, to, color) { assert.ok(from < to && to <= made.text.length); made.parts.push([made.text.slice(from, to), color]); return b; },
+  build: () => made }; return b; };
+const textStyle = () => { let color; const b = { setForegroundColor(x) { color = x; return b; }, setBold: () => b, build: () => color }; return b; };
+
 const LINK = 'https://script.google.com/macros/s/abc/exec';
 function makeSheet() {
-  const tabs = {}, props = {};
-  const tab = name => tabs[name] ??= { cells: [], getLastRow() { return this.cells.length; }, setFrozenRows() {},
-    getRange(r, c, h, w) { const cells = this.cells; return {
+  const tabs = {}, props = {}, errors = [];
+  const tab = name => tabs[name] ??= { cells: [], tags: {}, paints: 0, getMaxRows: () => 1000, setColumnWidth() {}, setRowHeight() {}, hideColumns() {}, getLastRow() { return this.cells.length; }, setFrozenRows() {},
+    getRange(r, c, h, w) { const { cells, tags } = this, sheet = this; return looks({
+      setRichTextValues(rows) { assert.deepEqual([rows.length, c, w], [h, 3, 1]); sheet.paints += h;
+        rows.forEach(([v], i) => { tags[r + i] = v.parts; (cells[r - 1 + i] ??= [])[2] = v.text; }); return this; },
       getValues: () => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => cells[r - 1 + i]?.[c - 1 + j] ?? '')),
       setValues: rows => { assert.equal(rows.length, h); rows.forEach((row, i) => { assert.equal(row.length, w);
         row.forEach((v, j) => { assert.ok(String(v).length <= 50000); assert.ok(!/^[=+]/.test(v), 'would become a formula');
-          (cells[r - 1 + i] ??= [])[c - 1 + j] = typeof v === 'string' ? v.replace(/^'/, '') : v; }); }); } }; } };
+          (cells[r - 1 + i] ??= [])[c - 1 + j] = typeof v === 'string' ? v.replace(/^'/, '') : v; }); }); } }); } };
   const book = { getSheetByName: n => tabs[n], insertSheet: tab };
-  const g = vm.createContext({ console: { error() {} }, SpreadsheetApp: { getActiveSpreadsheet: () => book, flush() {} },
+  const g = vm.createContext({ console: { error(e) { errors.push(e); } }, SpreadsheetApp: { getActiveSpreadsheet: () => book, flush() {}, newRichTextValue: richText, newTextStyle: textStyle },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: { getUuid: () => crypto.randomUUID() },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: text => ({ text, setMimeType() { return this; } }) } });
   vm.runInContext(readFileSync(new URL('../../sheet/Code.gs', import.meta.url), 'utf8'), g);
   g.setup();
-  return { tabs, code: props.code, online: true, async fetch(url, o) {
+  return { tabs, errors, setup: () => g.setup(), code: props.code, online: true, async fetch(url, o) {
     if (!this.online) throw new TypeError('offline');
     await new Promise(r => setTimeout(r, 1));
     return { text: async () => g.doPost({ postData: { contents: o.body } }).text };
@@ -103,4 +113,28 @@ test('offline changes wait, a too-long verse does not block others, disconnect k
   await b.sync.disconnect(); await b.add('p', 'private'); await b.sync.run();
   assert.equal(b.sync.status().state, 'off'); assert.equal((await b.list()).length, 3);
   assert.ok(!JSON.stringify(sheet.tabs.Verses.cells).includes('private'));
+});
+
+test('tags in the sheet get the same colours as in the app', async () => {
+  const { tagColors } = (await import('../lib/tagColors.js')).default;
+  const sheet = makeSheet(), a = await device(sheet), tab = sheet.tabs.Verses;
+  const add = (id, created, tags) => a.db.saveVerse({ id, text: id, ref: '', tags, fav: false, created });
+  const check = async () => {
+    await a.go(); assert.deepEqual(sheet.errors, []);
+    const verses = await a.list(), colors = tagColors(verses);
+    for (const v of verses) {
+      const row = tab.cells.findIndex(c => c[1] === v.text) + 1;
+      assert.deepEqual(tab.tags[row], v.tags.map(t => [t, colors.get(t)[1]]), v.id);
+      assert.equal(tab.cells[row - 1][2], v.tags.join(', '));
+    }
+  };
+  await add('one', 1, ['joy', 'സ്നേഹം']); await add('two', 2, []); await add('three', 3, ['hope', 'joy']);
+  await a.connect(); await check();
+  const before = tab.paints; await add('four', 4, ['new']); await check();
+  assert.equal(tab.paints, before + 1); // only the new row
+  for (let i = 0; i < 9; i++) await add('old' + i, -i, ['old' + i]); // older verses choose first, so others move
+  await check();
+  await a.db.deleteVerse('one'); await check();
+  tab.tags = {}; const code = sheet.code; sheet.setup(); await check();
+  assert.equal(sheet.tabs.Connect.cells[1][0], code);
 });

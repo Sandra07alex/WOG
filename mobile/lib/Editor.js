@@ -2,12 +2,11 @@ import { useEffect, useState } from 'react';
 import { Alert, BackHandler, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { splitTags } from './search';
-import { Button, useColors } from './ui';
-
-const STARTER_TAGS = ['വിശ്വാസം', 'പ്രാർത്ഥന', 'സമാധാനം', 'സ്നേഹം', 'പ്രത്യാശ'];
+import { STARTER_TAGS } from './tagColors';
+import { Button, Tag, useColors } from './ui';
 
 // `fields` is { text, ref, tags } as typed. The parent owns it, so a new verse can be kept as a draft.
-export default function Editor({ isNew, fields, original, onChange, allTags, onSave, onClose }) {
+export default function Editor({ isNew, fields, original, onChange, allTags, colors, onSave, onClose }) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const [error, setError] = useState('');
@@ -59,7 +58,7 @@ export default function Editor({ isNew, fields, original, onChange, allTags, onS
         <View style={s.chips}>
           {[...new Set([...allTags, ...STARTER_TAGS])].slice(0, 15).map(t => {
             const on = tags.includes(t);
-            return <Button key={t} title={t} kind="chip" selected={on}
+            return <Tag key={t} title={t} color={colors.get(t)} selected={on}
               onPress={() => set('tags')((on ? tags.filter(x => x !== t) : [...tags, t]).join(', '))} />;
           })}
         </View>
@@ -74,7 +73,7 @@ const s = StyleSheet.create({
   title: { color: '#fff', fontSize: 18, fontWeight: '700' },
   save: { borderWidth: 1, borderColor: '#ffffff99' },
   label: { fontSize: 16, fontWeight: '600', marginTop: 14, marginBottom: 6 },
-  input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 17, minHeight: 50 },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 17, minHeight: 50 },
   verse: { minHeight: 180, fontSize: 19, lineHeight: 33 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   error: { fontSize: 16, fontWeight: '600' },

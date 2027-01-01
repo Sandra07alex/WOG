@@ -1,11 +1,11 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const REMIND_AFTER = 10;
-const STARTER_TAGS = ['വിശ്വാസം', 'പ്രാർത്ഥന', 'സമാധാനം', 'സ്നേഹം', 'പ്രത്യാശ'];
 
 let verses = [];
 let filter = { type: 'all' };
 let editing = null;
+let colors = tagColors([]);
 
 /* ---------- Storage ---------- */
 // People already have verses saved here. Only ever ADD stores; never remove any.
@@ -160,8 +160,25 @@ function button(text, onclick, cls) {
 }
 const allTags = () => [...new Set(verses.flatMap(v => v.tags))].sort((a, b) => a.localeCompare(b, 'ml'));
 
+// A tag in its own colour. style.css picks the light or the dark pair.
+function tagButton(tag, on, onclick, count) {
+  const b = button(tag, onclick, 'tag ml');
+  (colors.get(tag) || TAG_PALETTE[TAG_PALETTE.length - 1]).forEach((color, i) => b.style.setProperty('--tag' + i, color));
+  b.setAttribute('aria-pressed', on);
+  if (count) b.append(el('span', 'n', count));
+  return b;
+}
+const isTag = t => filter.type === 'tag' && filter.tag === t;
+// Choosing the same tag again shows everything.
+function chooseTag(t) {
+  filter = isTag(t) ? { type: 'all' } : { type: 'tag', tag: t };
+  render();
+  $('filters').querySelector('[aria-pressed=true]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 function render() {
   const tags = allTags();
+  colors = tagColors(verses);
   if (filter.type === 'tag' && !tags.includes(filter.tag)) filter = { type: 'all' };
 
   const chip = (label, f) => {
@@ -169,9 +186,11 @@ function render() {
     b.setAttribute('aria-pressed', filter.type === f.type && filter.tag === f.tag);
     return b;
   };
+  const scrolled = $('filters').scrollLeft;
   $('filters').replaceChildren(chip('All', { type: 'all' }), chip('★ Favourites', { type: 'fav' }),
-    ...tags.map(t => chip(t, { type: 'tag', tag: t })));
+    ...tags.map(t => tagButton(t, isTag(t), () => chooseTag(t), verses.filter(v => v.tags.includes(t)).length)));
   $('filters').hidden = !verses.length;
+  $('filters').scrollLeft = scrolled;
 
   const shown = visible();
   $('list').replaceChildren(...shown.map(card));
@@ -181,7 +200,7 @@ function render() {
   $('empty').hidden = shown.length > 0;
   $('empty').textContent = !verses.length
     ? 'No verses yet. Copy a verse, then tap “Add verse” and paste it. If you have a backup file, tap “Backup” to restore it.'
-    : filter.type === 'fav' && !$('search').value ? 'No favourites yet. Tap “☆ Favourite” on a verse to keep it here.'
+    : filter.type === 'fav' && !$('search').value ? 'No favourites yet. Tap ☆ on a verse to keep it here.'
     : 'No verses match. Try a shorter word, or choose “All”.';
 
   $('reminder').hidden = unsaved() < REMIND_AFTER || ['idle', 'syncing'].includes(sync.status().state);
@@ -190,13 +209,20 @@ function render() {
 
 function card(v) {
   const a = el('article');
-  a.append(el('p', 'verse ml', v.text));
-  if (v.ref) a.append(el('p', 'ref ml', v.ref));
-  if (v.tags.length) a.append(el('p', 'tags ml', v.tags.join(', ')));
-  const actions = el('div', 'actions');
-  const star = button(v.fav ? '★ Favourite' : '☆ Favourite', () => toggleFav(v), 'star');
+  const top = el('div', 'top');
+  const star = button(v.fav ? '★' : '☆', () => toggleFav(v), 'star');
   star.setAttribute('aria-pressed', v.fav);
-  actions.append(star, button('Copy', () => copy(v)), button('WhatsApp', () => whatsapp(v)),
+  star.setAttribute('aria-label', 'Favourite');
+  star.title = v.fav ? 'Remove from favourites' : 'Add to favourites';
+  top.append(el('p', 'ref ml', v.ref), star);
+  a.append(top, el('p', 'verse ml', v.text));
+  if (v.tags.length) {
+    const tags = el('div', 'tags');
+    tags.append(...v.tags.map(t => tagButton(t, isTag(t), () => { chooseTag(t); scrollTo({ top: 0 }); })));
+    a.append(tags);
+  }
+  const actions = el('div', 'actions');
+  actions.append(button('Copy', () => copy(v)), button('WhatsApp', () => whatsapp(v)),
     button('Edit', () => openEditor(v)), button('Delete', () => remove(v), 'delete'));
   a.append(actions);
   return a;
@@ -257,13 +283,11 @@ function renderSuggestions() {
   const current = splitTags($('tags').value);
   $('suggest').replaceChildren(...[...new Set([...allTags(), ...STARTER_TAGS])].slice(0, 15).map(t => {
     const on = current.includes(t);
-    const b = button(t, () => {
+    return tagButton(t, on, () => {
       $('tags').value = (on ? current.filter(x => x !== t) : [...current, t]).join(', ');
       saveDraft();
       renderSuggestions();
-    }, 'ml');
-    b.setAttribute('aria-pressed', on);
-    return b;
+    });
   }));
 }
 function saveDraft() {
