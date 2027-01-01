@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Linking, ScrollView, Share, StyleSheet, Text, TextInput, ToastAndroid, View } from 'react-native';
+import { Alert, AppState, FlatList, Linking, ScrollView, Share, StyleSheet, Text, TextInput, ToastAndroid, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
@@ -10,9 +10,17 @@ import { findVerses } from './lib/search';
 import { Button, useColors } from './lib/ui';
 import Editor from './lib/Editor';
 import Backup from './lib/BackupScreen';
+import SyncScreen from './lib/SyncScreen';
+import { createSync, SYNC_LABEL } from './lib/sync';
 
 const REMIND_AFTER = 10;
 const BLANK = { text: '', ref: '', tags: '' };
+
+// Syncing talks to the screen through these two, set by Main below.
+const screenHooks = { status: () => {}, change: () => {} };
+const sync = createSync({ store: db.syncStore,
+  onStatus: s => screenHooks.status(s), onChange: () => screenHooks.change() });
+
 const toast = m => ToastAndroid.show(m, ToastAndroid.SHORT);
 const asMessage = v => (v.ref ? `${v.text}\n\n– ${v.ref}` : v.text);
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
@@ -31,8 +39,9 @@ function Main() {
   const [draft, setDraft] = useState(BLANK);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState({ type: 'all' });
-  const [screen, setScreen] = useState('list'); // list | new | edit | backup
+  const [screen, setScreen] = useState('list'); // list | new | edit | backup | sync
   const [editing, setEditing] = useState(null); // { verse, original, fields }
+  const [syncStatus, setSyncStatus] = useState({ state: 'off' });
   const { isUpdatePending } = Updates.useUpdates();
 
   const start = useCallback(async () => {
@@ -46,6 +55,18 @@ function Main() {
   }, []);
   useEffect(() => { start(); }, [start]);
 
+  // Sync when the app opens, when it comes back to the front, and every two minutes while open.
+  const ready = verses !== null;
+  useEffect(() => {
+    if (!ready) return;
+    screenHooks.status = setSyncStatus;
+    screenHooks.change = () => db.loadVerses().then(setVerses).catch(console.warn);
+    sync.run();
+    const sub = AppState.addEventListener('change', s => { if (s === 'active') sync.run(); });
+    const timer = setInterval(() => { if (AppState.currentState === 'active') sync.run(); }, 120000);
+    return () => { sub.remove(); clearInterval(timer); };
+  }, [ready]);
+
   // Every change to saved verses goes through here. True only when it is really stored.
   const commit = async (job, count, message) => {
     try {
@@ -56,6 +77,7 @@ function Main() {
       toast('Could not save. Your phone storage may be full.');
       return false;
     }
+    sync.soon();
     if (count) {
       setChanges(changes + count);
       db.setMeta('changes', changes + count).catch(console.warn);
@@ -94,7 +116,7 @@ function Main() {
     return <Editor isNew fields={draft} original={BLANK} onChange={changeDraft} allTags={allTags} onClose={() => setScreen('list')}
       onSave={async v => {
         const now = Date.now();
-        const ok = await commit(() => db.saveVerses([{ id: newId(), fav: false, created: now, updated: now, ...v }]), 1, 'Verse saved');
+        const ok = await commit(() => db.saveVerse({ id: newId(), fav: false, created: now, ...v }), 1, 'Verse saved');
         if (ok) { changeDraft(BLANK); setQuery(''); setFilter({ type: 'all' }); setScreen('list'); }
         return ok;
       }} />;
@@ -103,20 +125,22 @@ function Main() {
     return <Editor fields={editing.fields} original={editing.original} allTags={allTags} onClose={() => setScreen('list')}
       onChange={fields => setEditing({ ...editing, fields })}
       onSave={async v => {
-        const ok = await commit(() => db.saveVerses([{ ...editing.verse, ...v, updated: Date.now() }]), 1, 'Verse saved');
+        const ok = await commit(() => db.saveVerse({ ...editing.verse, ...v }), 1, 'Verse saved');
         if (ok) setScreen('list');
         return ok;
       }} />;
   }
   if (screen === 'backup') {
     return <Backup verses={verses} lastBackup={lastBackup} onClose={() => setScreen('list')}
-      onRestore={list => commit(() => db.saveVerses(list), 0)}
+      onRestore={list => commit(() => db.restoreVerses(list), 0)}
       onBackedUp={async () => {
         const now = Date.now();
         setChanges(0); setLastBackup(now);
         await db.setMeta('changes', 0); await db.setMeta('lastBackup', now);
       }} />;
   }
+
+  if (screen === 'sync') return <SyncScreen sync={sync} status={syncStatus} onClose={() => setScreen('list')} />;
 
   const edit = v => {
     const fields = { text: v.text, ref: v.ref, tags: v.tags.join(', ') };
@@ -127,7 +151,7 @@ function Main() {
     { text: 'Keep', style: 'cancel' },
     { text: 'Delete', style: 'destructive', onPress: () => commit(() => db.deleteVerse(v.id), 1, 'Verse deleted') },
   ]);
-  const favourite = v => commit(() => db.saveVerses([{ ...v, fav: !v.fav, updated: Date.now() }]), 1);
+  const favourite = v => commit(() => db.saveVerse({ ...v, fav: !v.fav }), 1);
   const copy = async v => { await Clipboard.setStringAsync(asMessage(v)); toast('Verse copied'); };
   const whatsapp = v => Linking.openURL(`whatsapp://send?text=${encodeURIComponent(asMessage(v))}`)
     .catch(() => Share.share({ message: asMessage(v) })); // WhatsApp not installed: show the normal share menu
@@ -140,14 +164,18 @@ function Main() {
       <View style={[s.header, { backgroundColor: c.brand, paddingTop: insets.top + 8 }]}>
         <View style={s.headRow}>
           <Text style={s.title} accessibilityRole="header">വചനം</Text>
-          <Button title="Backup" color="#fff" style={s.backup} onPress={() => setScreen('backup')} />
+          <View style={s.headButtons}>
+            <Button title={SYNC_LABEL[syncStatus.state]} label={`Sync: ${SYNC_LABEL[syncStatus.state]}`} color="#fff" style={s.backup} onPress={() => setScreen('sync')} />
+            <Button title="Backup" color="#fff" style={s.backup} onPress={() => setScreen('backup')} />
+          </View>
         </View>
         <TextInput style={[s.search, { backgroundColor: c.card, color: c.ink }]} value={query} onChangeText={setQuery}
           placeholder="Search word, book or tag" placeholderTextColor={c.muted} accessibilityLabel="Search verses" />
       </View>
 
       {isUpdatePending && <Banner text="A new version of the app is ready." action="Restart" onPress={() => Updates.reloadAsync()} />}
-      {changes >= REMIND_AFTER && <Banner text={`${changes} changes are not backed up yet.`} action="Back up" onPress={() => setScreen('backup')} />}
+      {syncStatus.state === 'reconnect' && <Banner text="Syncing has stopped." action="Connect again" onPress={() => setScreen('sync')} />}
+      {changes >= REMIND_AFTER && syncStatus.state !== 'idle' && syncStatus.state !== 'syncing' && <Banner text={`${changes} changes are not backed up yet.`} action="Back up" onPress={() => setScreen('backup')} />}
 
       {verses.length > 0 && (
         <View>
@@ -213,6 +241,7 @@ const s = StyleSheet.create({
   header: { paddingHorizontal: 16, paddingBottom: 14 },
   headRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   title: { color: '#fff', fontSize: 26, lineHeight: 42, fontWeight: '700' },
+  headButtons: { flexDirection: 'row', gap: 8 },
   backup: { borderWidth: 1, borderColor: '#ffffff99' },
   search: { minHeight: 48, borderRadius: 8, paddingHorizontal: 14, fontSize: 17 },
   chips: { gap: 8, paddingHorizontal: 16, paddingTop: 12 },

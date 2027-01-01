@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { findVerses, splitTags } from '../lib/search.js';
 import { makeBackup, planRestore, readBackup } from '../lib/backupFile.js';
 
@@ -26,4 +27,8 @@ test('restore never duplicates, and the newest edit wins', () => {
   assert.equal(planRestore(list, list).save.length, 0);
   const p = planRestore(list, [v('a', 'newer', { updated: 5 }), v('b', 'older', { updated: 0 }), v('c', 'new')]);
   assert.deepEqual([p.added, p.updated, p.save.map(x => x.id).join()], [1, 1, 'a,c']);
+});
+test('the website and the phone app use the same sync code', () => {
+  const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
+  assert.equal(read('../lib/sync.js'), read('../../app/sync.js'), 'sync.js differs between mobile/lib and app');
 });

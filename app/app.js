@@ -8,23 +8,108 @@ let filter = { type: 'all' };
 let editing = null;
 
 /* ---------- Storage ---------- */
+// People already have verses saved here. Only ever ADD stores; never remove any.
 const dbReady = new Promise((resolve, reject) => {
-  const req = indexedDB.open('vachanam', 1);
-  req.onupgradeneeded = () => req.result.createObjectStore('verses', { keyPath: 'id' });
-  req.onsuccess = () => resolve(req.result);
+  const req = indexedDB.open('vachanam', 2);
+  req.onupgradeneeded = () => {
+    for (const name of ['verses', 'pending', 'deleted']) {
+      if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, { keyPath: 'id' });
+    }
+  };
+  req.onblocked = () => {
+    $('empty').hidden = false;
+    $('empty').textContent = 'The app was updated. Close its other tabs and windows to continue.';
+  };
+  req.onsuccess = () => {
+    req.result.onversionchange = () => { req.result.close(); location.reload(); };
+    resolve(req.result);
+  };
   req.onerror = () => reject(req.error);
 });
 
-// Resolves only once the whole transaction is safely written.
-async function write(action) {
+const ask = req => new Promise((resolve, reject) => {
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+// Runs `job` as one all-or-nothing step. Resolves only once everything is safely written.
+async function write(job) {
   const db = await dbReady;
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('verses', 'readwrite');
-    tx.oncomplete = () => resolve();
-    tx.onerror = tx.onabort = () => reject(tx.error);
-    action(tx.objectStore('verses'));
+  const tx = db.transaction(['verses', 'pending', 'deleted'], 'readwrite');
+  const done = new Promise((resolve, reject) => {
+    tx.oncomplete = resolve;
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('Not saved'));
   });
+  done.catch(() => {});
+  let value;
+  try {
+    value = await job({ verses: tx.objectStore('verses'), pending: tx.objectStore('pending'), deleted: tx.objectStore('deleted') });
+  } catch (e) { try { tx.abort(); } catch {} throw e; }
+  await done;
+  return value;
 }
+
+const put = (s, v) => { s.verses.put(v); s.deleted.delete(v.id); };
+const markDeleted = (s, id, updated) => { s.verses.delete(id); s.deleted.put({ id, updated }); };
+// The newest thing this device knows about a verse: { id, updated, verse or null if deleted }
+async function current(s, id) {
+  const verse = await ask(s.verses.get(id));
+  if (verse) return { id, updated: verse.updated, verse };
+  const gone = await ask(s.deleted.get(id));
+  return gone ? { id, updated: gone.updated, verse: null } : null;
+}
+
+// Saves an edit made on this device. It always counts as newer than what was here.
+const saveVerse = v => write(async s => {
+  const old = await current(s, v.id);
+  put(s, { ...v, updated: Math.max(Date.now(), (old?.updated || 0) + 1) });
+  s.pending.put({ id: v.id });
+});
+const deleteVerse = id => write(async s => {
+  const old = await current(s, id);
+  markDeleted(s, id, Math.max(Date.now(), (old?.updated || 0) + 1));
+  s.pending.put({ id });
+});
+const restoreVerses = list => write(async s => {
+  for (const v of list) {
+    const old = await current(s, v.id);
+    // Bringing back a deleted verse is a new decision, so it must beat the deletion.
+    put(s, old && !old.verse ? { ...v, updated: Math.max(Date.now(), old.updated + 1) } : v);
+    s.pending.put({ id: v.id });
+  }
+});
+
+// Used by sync.js
+const syncStore = {
+  getState: async () => JSON.parse(localStorage.getItem('sync') || '{}'),
+  setState: async patch => localStorage.setItem('sync', JSON.stringify({ ...JSON.parse(localStorage.getItem('sync') || '{}'), ...patch })),
+  pending: limit => write(async s => {
+    const items = [];
+    for (const { id } of await ask(s.pending.getAll(null, limit))) {
+      const item = await current(s, id);
+      if (item) items.push(item); else s.pending.delete(id);
+    }
+    return items;
+  }),
+  clearPending: items => write(async s => {
+    for (const { id, updated } of items) if ((await current(s, id))?.updated === updated) s.pending.delete(id);
+  }),
+  applyRemote: items => write(async s => {
+    let changed = false;
+    for (const r of items) {
+      const mine = await current(s, r.id);
+      if (mine && mine.updated > r.updated) { s.pending.put({ id: r.id }); continue; }
+      if (!mine || r.updated > mine.updated || !r.verse !== !mine.verse) {
+        if (r.verse) put(s, r.verse); else markDeleted(s, r.id, r.updated);
+        if (r.verse || mine?.verse) changed = true;
+      }
+      s.pending.delete(r.id);
+    }
+    return changed;
+  }),
+  markAllPending: () => write(async s => {
+    for (const store of [s.verses, s.deleted]) for (const id of await ask(store.getAllKeys())) s.pending.put({ id });
+  }),
+};
 
 async function load() {
   const db = await dbReady;
@@ -99,7 +184,7 @@ function render() {
     : filter.type === 'fav' && !$('search').value ? 'No favourites yet. Tap “☆ Favourite” on a verse to keep it here.'
     : 'No verses match. Try a shorter word, or choose “All”.';
 
-  $('reminder').hidden = unsaved() < REMIND_AFTER;
+  $('reminder').hidden = unsaved() < REMIND_AFTER || ['idle', 'syncing'].includes(sync.status().state);
   $('reminderText').textContent = `${unsaved()} changes are not backed up yet.`;
 }
 
@@ -129,22 +214,23 @@ function toast(msg) {
 }
 
 /* ---------- Verse actions ---------- */
-async function commit(action, changes, message) {
+async function commit(job, changes, message) {
   try {
-    await write(action);
+    await job();
   } catch (e) {
     console.error(e);
     toast('Could not save. Your phone storage may be full.');
     return false;
   }
   addChanges(changes);
+  sync.soon();
   await load();
   if (message) toast(message);
   return true;
 }
-const toggleFav = v => commit(s => s.put({ ...v, fav: !v.fav, updated: Date.now() }), 1);
+const toggleFav = v => commit(() => saveVerse({ ...v, fav: !v.fav }), 1);
 function remove(v) {
-  if (confirm(`Delete this verse?\n\n${v.ref || v.text.slice(0, 80)}`)) commit(s => s.delete(v.id), 1, 'Verse deleted');
+  if (confirm(`Delete this verse?\n\n${v.ref || v.text.slice(0, 80)}`)) commit(() => deleteVerse(v.id), 1, 'Verse deleted');
 }
 const asMessage = v => v.ref ? `${v.text}\n\n– ${v.ref}` : v.text;
 async function copy(v) {
@@ -189,10 +275,9 @@ $('form').onsubmit = async e => {
   e.preventDefault();
   const text = $('text').value.trim();
   if (!text) { $('formError').textContent = 'Paste or type the verse first.'; $('text').focus(); return; }
-  const now = Date.now();
-  const v = { id: crypto.randomUUID(), created: now, fav: false, ...editing,
-    text, ref: $('ref').value.trim(), tags: splitTags($('tags').value), updated: now };
-  if (await commit(s => s.put(v), 1, 'Verse saved')) {
+  const v = { id: crypto.randomUUID(), created: Date.now(), fav: false, ...editing,
+    text, ref: $('ref').value.trim(), tags: splitTags($('tags').value) };
+  if (await commit(() => saveVerse(v), 1, 'Verse saved')) {
     if (!editing) localStorage.removeItem('draft');
     $('editor').close();
     navigator.storage?.persist?.(); // ask the browser not to clear our data
@@ -268,11 +353,50 @@ $('file').onchange = async () => {
   const changed = incoming.filter(v => !mine.has(v.id) || v.updated > mine.get(v.id).updated);
   const added = changed.filter(v => !mine.has(v.id)).length;
   if (!changed.length) { toast('All verses in that file are already here.'); return; }
-  if (await commit(s => changed.forEach(v => s.put(v)), 0, `Restored: ${added} added, ${changed.length - added} updated`)) $('backup').close();
+  if (await commit(() => restoreVerses(changed), 0, `Restored: ${added} added, ${changed.length - added} updated`)) $('backup').close();
 };
 
+/* ---------- Sync ---------- */
+const sync = VachanamSync.createSync({ store: syncStore, onStatus: showSync, onChange: () => load() });
+function showSync(st) {
+  const connected = !['off', 'reconnect'].includes(st.state);
+  $('openSync').textContent = VachanamSync.SYNC_LABEL[st.state];
+  $('connected').hidden = !connected;
+  $('notConnected').hidden = connected;
+  $('syncText').textContent = st.message || VachanamSync.SYNC_TEXT[st.state] || '';
+  $('syncIntro').textContent = st.message || 'Connect your own Google Sheet to keep the same verses on your phone and computer. Verses already in this browser will be added to the sheet.';
+  $('syncNow').disabled = st.state === 'syncing';
+  render();
+}
+$('openSync').onclick = () => { $('syncError').textContent = ''; $('sync').showModal(); };
+$('closeSync').onclick = () => $('sync').close();
+$('notConnected').onsubmit = async e => {
+  e.preventDefault();
+  $('syncError').textContent = '';
+  $('connect').disabled = true;
+  $('connect').textContent = 'Connecting…';
+  try {
+    await sync.connect($('link').value, $('code').value);
+    $('link').value = $('code').value = '';
+  } catch (err) {
+    console.error(err);
+    $('syncError').textContent = err.code ? err.message : 'Something went wrong. Try again.';
+  }
+  $('connect').disabled = false;
+  $('connect').textContent = 'Connect';
+};
+$('syncNow').onclick = () => sync.run();
+$('copyConnection').onclick = async () => {
+  try { await navigator.clipboard.writeText(await sync.connectionText()); toast('Copied. Paste it in the Link box on your other device, and keep it private.'); }
+  catch { toast('Could not copy. Use the link and code from your sheet instead.'); }
+};
+$('disconnect').onclick = () => { if (confirm('Disconnect? Your verses stay in this browser and in the sheet, but they will stop syncing.')) sync.disconnect(); };
+addEventListener('online', () => sync.run());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync.run(); });
+setInterval(() => { if (!document.hidden) sync.run(); }, 120000);
+
 /* ---------- Start ---------- */
-load().catch(e => {
+load().then(() => { showSync(sync.status()); sync.run(); }).catch(e => {
   console.error(e);
   $('empty').hidden = false;
   $('empty').textContent = 'This browser is blocking storage, so verses cannot be saved. Open the app in a normal window, not a private one.';

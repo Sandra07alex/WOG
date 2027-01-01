@@ -15,7 +15,10 @@
 <header>
   <div class="bar">
     <h1 lang="ml">വചനം</h1>
-    <button id="openBackup" class="quiet">Backup</button>
+    <div class="buttons">
+      <button id="openSync" class="quiet">Sync</button>
+      <button id="openBackup" class="quiet">Backup</button>
+    </div>
   </div>
   <input id="search" type="search" placeholder="Search word, book or tag" aria-label="Search verses" autocomplete="off">
 </header>
@@ -65,7 +68,31 @@
   <div class="row"><button id="closeBackup" class="plain">Close</button></div>
 </dialog>
 
+<dialog id="sync" aria-labelledby="syncTitle">
+  <h2 id="syncTitle">Sync with Google Sheet</h2>
+  <div id="connected">
+    <p id="syncText" aria-live="polite"></p>
+    <div class="stack">
+      <button id="syncNow" class="primary">Sync now</button>
+      <button id="copyConnection" class="plain">Copy connection for another device</button>
+      <button id="disconnect" class="plain">Disconnect</button>
+    </div>
+  </div>
+  <form id="notConnected">
+    <p id="syncIntro"></p>
+    <label for="link">Link</label>
+    <input id="link" placeholder="Ends with /exec" autocomplete="off">
+    <label for="code">Private code</label>
+    <input id="code" autocomplete="off">
+    <p id="syncError" class="error" role="alert"></p>
+    <div class="stack"><button type="submit" id="connect" class="primary">Connect</button></div>
+    <p class="muted">Already connected another device? Choose “Copy connection” there and paste it in the Link box. You can then leave the code empty.</p>
+  </form>
+  <div class="row"><button id="closeSync" class="plain">Close</button></div>
+</dialog>
+
 <div id="toast" role="status" popover="manual"></div>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
