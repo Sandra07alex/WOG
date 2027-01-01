@@ -2,8 +2,12 @@ import { useEffect, useState } from 'react';
 import { Alert, BackHandler, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { splitTags } from './search';
+import { splitReference } from './reference';
 import { STARTER_TAGS } from './tagColors';
 import { Button, Tag, useColors } from './ui';
+
+// Moves a reference at the end of the verse into its own box, unless that box is already filled.
+const withReference = fields => ({ ...fields, ...(!fields.ref.trim() && splitReference(fields.text)) });
 
 // `fields` is { text, ref, tags } as typed. The parent owns it, so a new verse can be kept as a draft.
 export default function Editor({ isNew, fields, original, onChange, allTags, colors, onSave, onClose }) {
@@ -28,13 +32,20 @@ export default function Editor({ isNew, fields, original, onChange, allTags, col
   const save = async () => {
     if (!fields.text.trim()) return setError('Paste or type the verse first.');
     setSaving(true);
-    const ok = await onSave({ text: fields.text.trim(), ref: fields.ref.trim(), tags: splitTags(fields.tags) });
+    const { text, ref } = withReference(fields); // for a verse that was typed, not pasted
+    const ok = await onSave({ text: text.trim(), ref: ref.trim(), tags: splitTags(fields.tags) });
     if (!ok) { setSaving(false); setError('Could not save. Your phone storage may be full.'); }
   };
 
   const tags = splitTags(fields.tags);
   const input = [s.input, { backgroundColor: c.card, borderColor: c.muted, color: c.ink }];
   const label = [s.label, { color: c.ink }];
+  // Many letters at once means a paste.
+  const changeText = text => {
+    setError('');
+    const next = { ...fields, text };
+    onChange(text.length - fields.text.length >= 10 ? withReference(next) : next);
+  };
   const set = k => v => { setError(''); onChange({ ...fields, [k]: v }); };
 
   return (
@@ -47,8 +58,8 @@ export default function Editor({ isNew, fields, original, onChange, allTags, col
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24 }}>
         {!!error && <Text accessibilityLiveRegion="assertive" style={[s.error, { color: c.danger }]}>{error}</Text>}
         <Text style={label}>Verse</Text>
-        <TextInput style={[input, s.verse]} multiline textAlignVertical="top" value={fields.text} onChangeText={set('text')}
-          placeholder="Paste the verse here" placeholderTextColor={c.muted} accessibilityLabel="Verse" autoFocus={!fields.text} />
+        <TextInput style={[input, s.verse]} multiline textAlignVertical="top" value={fields.text} onChangeText={changeText}
+          placeholder="Paste the verse here, with its reference" placeholderTextColor={c.muted} accessibilityLabel="Verse" autoFocus={!fields.text} />
         <Text style={label}>Reference</Text>
         <TextInput style={input} value={fields.ref} onChangeText={set('ref')} placeholder="യോഹന്നാൻ 3:16"
           placeholderTextColor={c.muted} accessibilityLabel="Reference" />

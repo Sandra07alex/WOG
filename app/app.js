@@ -293,10 +293,17 @@ function renderSuggestions() {
 function saveDraft() {
   if (!editing) localStorage.setItem('draft', JSON.stringify({ text: $('text').value, ref: $('ref').value, tags: $('tags').value }));
 }
+// Moves a reference at the end of the verse into its own box, unless that box is already filled.
+function moveReference() {
+  const found = !$('ref').value.trim() && splitReference($('text').value);
+  if (found) { $('text').value = found.text; $('ref').value = found.ref; }
+}
+$('text').addEventListener('input', e => { if (e.inputType === 'insertFromPaste') moveReference(); });
 $('form').oninput = saveDraft;
 $('tags').addEventListener('input', renderSuggestions);
 $('form').onsubmit = async e => {
   e.preventDefault();
+  moveReference(); // for a verse that was typed, not pasted
   const text = $('text').value.trim();
   if (!text) { $('formError').textContent = 'Paste or type the verse first.'; $('text').focus(); return; }
   const v = { id: crypto.randomUUID(), created: Date.now(), fav: false, ...editing,

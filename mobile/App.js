@@ -7,6 +7,7 @@ import { useIncomingShare } from 'expo-sharing';
 import * as Updates from 'expo-updates';
 import * as db from './lib/db';
 import { findVerses } from './lib/search';
+import { splitReference } from './lib/reference';
 import { tagColors } from './lib/tagColors';
 import { Button, Tag, useColors } from './lib/ui';
 import Editor from './lib/Editor';
@@ -102,7 +103,8 @@ function Main() {
     }
     waiting.current = false;
     clearSharedPayloads();
-    changeDraft({ ...draft, text: draft.text.trim() ? `${draft.text.trim()}\n\n${shared}` : shared });
+    const text = draft.text.trim() ? `${draft.text.trim()}\n\n${shared}` : shared;
+    changeDraft({ ...draft, text, ...(!draft.ref.trim() && splitReference(text)) });
     setScreen('new');
   }, [sharedPayloads, verses, screen]);
 

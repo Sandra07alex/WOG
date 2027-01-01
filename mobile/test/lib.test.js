@@ -56,3 +56,18 @@ test('tag text is easy to read on every tag background', () => {
   // In the sheet any tag's text can be on another tag's background, so check every pair.
   for (const a of TAG_PALETTE) for (const b of TAG_PALETTE) for (const i of [0, 2]) assert.ok(contrast(a[i], b[i + 1]) >= 4.5, `${a[i]} ${b[i + 1]}`);
 });
+test('the reference at the end of a pasted verse is found', async () => {
+  const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
+  assert.equal(read('../lib/reference.js'), read('../../app/reference.js'), 'reference.js differs between mobile/lib and app');
+  const { splitReference } = (await import('../lib/reference.js')).default;
+  const verse = 'അങ്ങ്‌ ജ്‌ഞാനത്തെയും നല്‍കിയില്ലെങ്കില്‍, അങ്ങയുടെ ഹിതം ആരറിയും!';
+  for (const [pasted, ref] of [
+    [`${verse}\nജ്‌ഞാനം 9 : 17`, 'ജ്‌ഞാനം 9:17'], [`${verse}\r\n\r\nജ്‌ഞാനം 9 : 17 \n`, 'ജ്‌ഞാനം 9:17'],
+    [`${verse} ജ്‌ഞാനം 9 : 17`, 'ജ്‌ഞാനം 9:17'], [`${verse}\n– ജ്‌ഞാനം 9:17`, 'ജ്‌ഞാനം 9:17'],
+    [`${verse} (യോഹന്നാന്‍ 3 : 16)`, 'യോഹന്നാന്‍ 3:16'], [`${verse}\n1 കോറിന്തോസ്‌ 13 : 4 - 7`, '1 കോറിന്തോസ്‌ 13:4-7'],
+    [`${verse} 1 കോറിന്തോസ്‌ 13 : 4`, '1 കോറിന്തോസ്‌ 13:4'], [`${verse}\nഅപ്പ. പ്രവര്‍ത്തനങ്ങള്‍ 2 : 4, 6`, 'അപ്പ. പ്രവര്‍ത്തനങ്ങള്‍ 2:4, 6'],
+  ]) assert.deepEqual(splitReference(pasted), { text: verse, ref }, pasted);
+  for (const none of ['', verse, 'ജ്‌ഞാനം 9 : 17', `${verse}\nആമേൻ`, `ജ്‌ഞാനം 9 : 17\n${verse}`]) assert.equal(splitReference(none), null, none);
+  const long = 'വചനം. '.repeat(8000), began = Date.now();
+  splitReference(long); assert.ok(Date.now() - began < 500, 'too slow');
+});
